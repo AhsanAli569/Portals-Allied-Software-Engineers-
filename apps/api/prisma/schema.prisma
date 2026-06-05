@@ -1,0 +1,746 @@
+// Phase 0 schema. Future phases will add applicants, attendance, evaluation, etc.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CEO
+  DIRECTOR
+  ADMIN_HR
+  AUTOMATION
+  SUPERVISOR
+  INTERN
+  APPLICANT
+}
+
+enum IdentityKey {
+  INTERN_ROLL
+  EMPLOYEE_ID
+  CERTIFICATE_INT
+  CERTIFICATE_APP
+  CERTIFICATE_EMP
+  CERTIFICATE_EXP
+  OFFER_LETTER
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  fullName            String?
+  passwordHash        String
+  role                Role
+  isActive            Boolean   @default(true)
+  mustChangePassword  Boolean   @default(false)
+  lastLoginAt         DateTime?
+  createdByUserId     String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  internProfile   InternProfile?
+  employeeProfile EmployeeProfile?
+  refreshTokens   RefreshToken[]
+  createdBy       User?  @relation("UserCreatedBy", fields: [createdByUserId], references: [id])
+  createdUsers    User[] @relation("UserCreatedBy")
+  notifications   Notification[]           @relation("UserNotifications")
+  notifPrefs      NotificationPreference?  @relation("UserNotifPrefs")
+
+  @@index([role])
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  tokenHash  String    @unique
+  userAgent  String?
+  ip         String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model EmployeeProfile {
+  id          String   @id @default(uuid())
+  userId      String   @unique
+  employeeId  String   @unique
+  firstName   String
+  lastName    String
+  fatherName  String
+  cnic        String   @unique
+  dob         DateTime
+  mobile      String
+  designation String
+  department  String
+  joinedAt    DateTime
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supervisions Supervision[]
+}
+
+model InternProfile {
+  id           String    @id @default(uuid())
+  userId       String    @unique
+  rollNumber   String    @unique
+  firstName    String
+  lastName     String
+  fatherName   String
+  cnic         String    @unique
+  dob          DateTime
+  mobile       String
+  programTrack String
+  startDate    DateTime
+  endDate      DateTime
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  supervisions      Supervision[]
+  assignmentTargets AssignmentTarget[]
+  submissions       Submission[]
+  attendance        AttendanceRecord[]
+}
+
+model IdentitySequence {
+  key       IdentityKey @id
+  nextValue BigInt
+  updatedAt DateTime    @updatedAt
+}
+
+model IdentityAllocation {
+  id            String      @id @default(uuid())
+  key           IdentityKey
+  value         BigInt
+  ownerUserId   String?
+  createdAt     DateTime    @default(now())
+
+  @@unique([key, value])
+  @@index([ownerUserId])
+}
+
+// ====================== Phase 2 — Org & Assignments ======================
+
+enum AssignmentStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+enum AssignmentAudience {
+  INTERN_INDIVIDUAL
+  INTERN_GROUP
+  ALL_INTERNS
+}
+
+enum SubmissionStatus {
+  PENDING
+  SUBMITTED
+  LATE
+  GRADED
+  RESUBMIT
+}
+
+model Supervision {
+  id              String    @id @default(uuid())
+  supervisorId    String    // EmployeeProfile.id
+  internId        String    // InternProfile.id
+  assignedByUserId String
+  startedAt       DateTime  @default(now())
+  endedAt         DateTime?
+  createdAt       DateTime  @default(now())
+
+  supervisor EmployeeProfile @relation(fields: [supervisorId], references: [id], onDelete: Cascade)
+  intern     InternProfile   @relation(fields: [internId], references: [id], onDelete: Cascade)
+
+  @@index([supervisorId, endedAt])
+  @@index([internId, endedAt])
+}
+
+model Assignment {
+  id              String              @id @default(uuid())
+  title           String
+  description     String
+  createdByUserId String
+  audience        AssignmentAudience
+  maxMarks        Decimal             @default(100) @db.Decimal(6, 2)
+  dueAt           DateTime
+  status          AssignmentStatus    @default(DRAFT)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  publishedAt     DateTime?
+  closedAt        DateTime?
+
+  targets     AssignmentTarget[]
+  submissions Submission[]
+
+  @@index([createdByUserId, status])
+  @@index([dueAt])
+}
+
+model AssignmentTarget {
+  assignmentId String
+  internId     String
+
+  assignment Assignment    @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  intern     InternProfile @relation(fields: [internId], references: [id], onDelete: Cascade)
+
+  @@id([assignmentId, internId])
+  @@index([internId])
+}
+
+model Submission {
+  id             String           @id @default(uuid())
+  assignmentId   String
+  internId       String
+  fileKey        String?
+  fileName       String?
+  mimeType       String?
+  size           Int?
+  text           String?
+  submittedAt    DateTime         @default(now())
+  status         SubmissionStatus @default(SUBMITTED)
+  marks          Decimal?         @db.Decimal(6, 2)
+  feedback       String?
+  gradedByUserId String?
+  gradedAt       DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  assignment Assignment    @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  intern     InternProfile @relation(fields: [internId], references: [id], onDelete: Cascade)
+  history    SubmissionHistory[]
+
+  @@unique([assignmentId, internId])
+  @@index([internId, status])
+}
+
+model SubmissionHistory {
+  id           String   @id @default(uuid())
+  submissionId String
+  fileKey      String?
+  fileName     String?
+  text         String?
+  marks        Decimal? @db.Decimal(6, 2)
+  feedback     String?
+  status       SubmissionStatus
+  recordedAt   DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId, recordedAt])
+}
+
+// ====================== Phase 3 — Attendance ======================
+
+enum AttendanceMark {
+  PRESENT
+  ABSENT
+  LEAVE
+}
+
+enum AttendanceSource {
+  SUPERVISOR_MARK     // marked by supervisor on today's window
+  SUPERVISOR_BACKDATE // marked by supervisor for a previous unmarked day (within 7d)
+  OVERRIDE            // CEO or Automation override (creation OR modification)
+}
+
+/// One row per (intern, date). Absence of a row for a working day = PENDING (or LOCKED if > 7d old).
+model AttendanceRecord {
+  id              String           @id @default(uuid())
+  internId        String
+  date            DateTime         @db.Date
+  mark            AttendanceMark
+  source          AttendanceSource
+  markedByUserId  String
+  markedAt        DateTime         @default(now())
+  note            String?
+  // For OVERRIDE rows we keep a reference to the previous record (if any) for traceability.
+  // Modifications are append-only: we soft-replace by updating the row but the AuditLog has before/after.
+  updatedAt       DateTime         @updatedAt
+
+  intern InternProfile @relation(fields: [internId], references: [id], onDelete: Cascade)
+
+  @@unique([internId, date])
+  @@index([date])
+  @@index([markedByUserId])
+}
+
+// ====================== Phase 1 — Career Portal ======================
+
+enum ApplicationType {
+  INTERN
+  EMPLOYEE
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  SHORTLISTED
+  INTERVIEW_SCHEDULED
+  REJECTED
+  HIRED
+}
+
+enum DocumentKind {
+  CV
+  CERTIFICATE
+  OTHER
+}
+
+enum OtpPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+model Applicant {
+  id                String   @id @default(uuid())
+  email             String   @unique
+  passwordHash      String
+  name              String
+  fatherName        String
+  cnic              String   @unique
+  dob               DateTime
+  mobile            String
+  emailVerifiedAt   DateTime?
+  profileCompleted  Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  deletedAt         DateTime?
+
+  // Optional profile fields filled after verification
+  address           String?
+  city              String?
+  country           String?
+  education         String?
+  skills            String?
+  bio               String?
+
+  otpTokens         OtpToken[]
+  documents         ApplicantDocument[]
+  applications      Application[]
+  refreshTokens     ApplicantRefreshToken[]
+
+  @@index([emailVerifiedAt])
+}
+
+model ApplicantRefreshToken {
+  id           String    @id @default(uuid())
+  applicantId  String
+  tokenHash    String    @unique
+  userAgent    String?
+  ip           String?
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  applicant    Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  @@index([applicantId])
+}
+
+model OtpToken {
+  id          String     @id @default(uuid())
+  applicantId String
+  purpose     OtpPurpose
+  codeHash    String
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  attempts    Int        @default(0)
+  createdAt   DateTime   @default(now())
+  applicant   Applicant  @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  @@index([applicantId, purpose])
+}
+
+model ApplicantDocument {
+  id          String       @id @default(uuid())
+  applicantId String
+  kind        DocumentKind
+  fileKey     String       // relative storage path
+  fileName    String
+  mimeType    String
+  size        Int
+  createdAt   DateTime     @default(now())
+  applicant   Applicant    @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  @@index([applicantId, kind])
+}
+
+model Application {
+  id              String            @id @default(uuid())
+  applicantId     String
+  type            ApplicationType
+  position        String
+  coverLetter     String?
+  status          ApplicationStatus @default(SUBMITTED)
+  reviewedByUserId String?
+  reviewNote      String?
+  interviewAt     DateTime?
+  hiredAt         DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  applicant       Applicant         @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([applicantId])
+}
+
+// ====================== Phase 4 — Presentation, Certificates, Letters ======================
+
+model PresentationEvaluation {
+  id              String   @id @default(uuid())
+  internId        String   @unique           // one final score per intern (modify-allowed by Automation/CEO)
+  score           Decimal  @db.Decimal(4, 2) // 0–10
+  // optional rubric breakdown — Automation may use later; UI keeps a single 0–10 input.
+  contentScore    Decimal? @db.Decimal(4, 2)
+  deliveryScore   Decimal? @db.Decimal(4, 2)
+  qaScore         Decimal? @db.Decimal(4, 2)
+  notes           String?
+  evaluatedByUserId String
+  evaluatedAt     DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([evaluatedByUserId])
+}
+
+enum CertificateType {
+  INTERNSHIP
+  APPRECIATION
+  EMPLOYMENT
+  EXPERIENCE
+}
+
+enum CertificateStatus {
+  ISSUED
+  REVOKED
+}
+
+/// One certificate row per issuance. `certificateId` is the human-readable, monotonically allocated number
+/// (e.g. ASE-INT-00001) that appears on the printed certificate.
+model Certificate {
+  id              String            @id @default(uuid())
+  certificateId   String            @unique
+  type            CertificateType
+  status          CertificateStatus @default(ISSUED)
+
+  // Subject. Either a User (intern/employee already in system) or a free-form name (e.g. ex-employees).
+  subjectUserId   String?
+  recipientName   String
+  recipientCnic   String?
+
+  // Type-specific fields. Stored loose so the same template renders all four templates.
+  field           String?           // INTERNSHIP/APPRECIATION: field of internship
+  role            String?           // EMPLOYMENT/EXPERIENCE: designation
+  fromDate        DateTime?
+  toDate          DateTime?
+  bodyOverride    String?           // Optional custom body text; UI/theme cannot be changed.
+
+  issuedByUserId  String
+  issuedAt        DateTime          @default(now())
+  revokedByUserId String?
+  revokedAt       DateTime?
+  revokeReason    String?
+
+  // Snapshot of the rendered values for tamper-evidence (also used by /verify endpoint).
+  snapshot        Json
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([type, issuedAt])
+  @@index([subjectUserId])
+}
+
+enum OfferLetterStatus {
+  ISSUED
+  REVOKED
+}
+
+/// Offer / employment-confirmation letters. Theme is fixed (matches printed template);
+/// Automation can only edit the body text and a few structured fields.
+model OfferLetter {
+  id              String            @id @default(uuid())
+  refNo           String            @unique
+  subject         String            // e.g. "Employment Confirmation Letter"
+  // Subject person — either an existing user or applicant, plus rendered fields.
+  subjectUserId   String?
+  applicantId     String?
+  recipientName   String
+  recipientCnic   String?
+  designation     String?
+  salary          String?           // rendered as text on the letter (currency formatting handled in UI)
+  body            String            // multi-paragraph free text composed by Automation
+  bullets         Json?             // optional array<string> rendered as bullet list
+  dated           DateTime          @default(now())
+
+  status          OfferLetterStatus @default(ISSUED)
+  issuedByUserId  String
+  revokedByUserId String?
+  revokedAt       DateTime?
+  revokeReason    String?
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([subjectUserId])
+  @@index([applicantId])
+}
+
+/// Global "results day" record. Only the CEO can publish or unpublish.
+/// While there is no active (unrevoked) row, interns see their evaluation as IN_PROGRESS,
+/// no totalMarks / no PASS/FAIL / no certificate link in their portal.
+model ResultsPublication {
+  id                String    @id @default(uuid())
+  publishedByUserId String
+  publishedAt       DateTime  @default(now())
+  message           String    // announcement body shown to every intern
+  revokedAt         DateTime?
+  revokedByUserId   String?
+  revokeReason      String?
+
+  @@index([publishedAt])
+}
+
+// ====================== Announcements ======================
+
+enum AnnouncementAudience {
+  /// Visible to every signed-in user.
+  EVERYONE
+  /// Visible only to users with a role in `audienceRoles`.
+  ROLES
+  /// Visible only to the explicit user IDs in `audienceUserIds`.
+  USERS
+}
+
+/// Org-wide announcement broadcast (Phase 6). CEO + Director + Admin HR can
+/// post. Each announcement is fan-out to NotificationService so subscribers see
+/// it live; the read receipt is kept in `AnnouncementRead`.
+model Announcement {
+  id              String               @id @default(uuid())
+  title           String
+  body            String               // markdown allowed
+  audience        AnnouncementAudience @default(EVERYONE)
+  audienceRoles   Role[]               @default([])
+  audienceUserIds String[]             @default([])
+  /// Pinned announcements render as a banner above the dashboard for all
+  /// matching users until they dismiss or it expires.
+  pinned          Boolean              @default(false)
+  /// Optional auto-hide after this timestamp.
+  expiresAt       DateTime?
+  authorUserId    String
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  archivedAt      DateTime?
+
+  reads AnnouncementRead[]
+
+  @@index([pinned, createdAt])
+  @@index([authorUserId])
+}
+
+/// Per-user read receipt + optional dismissal (separate from the inbox row).
+/// `dismissedAt` is set when a user clicks "X" on a pinned banner.
+model AnnouncementRead {
+  id             String   @id @default(uuid())
+  announcementId String
+  userId         String
+  readAt         DateTime @default(now())
+  dismissedAt    DateTime?
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@unique([announcementId, userId])
+  @@index([userId])
+}
+
+// ====================== Tasks ======================
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  IN_REVIEW
+  DONE
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+/// Cross-team task board (Phase 6). One row per task; many-to-many on
+/// `assignees` so a task can belong to multiple users. Watchers receive
+/// notifications without owning the work.
+model Task {
+  id              String       @id @default(uuid())
+  title           String
+  description     String?      // markdown
+  status          TaskStatus   @default(TODO)
+  priority        TaskPriority @default(MEDIUM)
+  dueAt           DateTime?
+  createdByUserId String
+  /// Optional grouping label (e.g. "Onboarding", "Q3 Refactor"). Free-form
+  /// — used as a Kanban "swimlane" header in the UI.
+  tag             String?
+  archivedAt      DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  assignments TaskAssignment[]
+  comments    TaskComment[]
+  activities  TaskActivity[]
+
+  @@index([status, dueAt])
+  @@index([createdByUserId])
+}
+
+/// Junction row — also stores per-assignee state (so e.g. a watcher with
+/// `isWatcher=true` can be added without making them an owner).
+model TaskAssignment {
+  id        String   @id @default(uuid())
+  taskId    String
+  userId    String
+  /// Watcher-only assignment: receives notifications but is not the owner.
+  isWatcher Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+model TaskComment {
+  id        String   @id @default(uuid())
+  taskId    String
+  userId    String
+  body      String
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+/// Audit trail for the task ("status changed", "assignee added", "comment posted").
+model TaskActivity {
+  id        String   @id @default(uuid())
+  taskId    String
+  actorUserId String
+  kind      String   // e.g. STATUS_CHANGED, ASSIGNEE_ADDED, COMMENTED
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+// ====================== Notifications ======================
+
+enum NotificationKind {
+  ASSIGNMENT_PUBLISHED
+  ASSIGNMENT_GRADED
+  ASSIGNMENT_DUE_SOON
+  ATTENDANCE_MARKED
+  PRESENTATION_RECORDED
+  CERTIFICATE_ISSUED
+  CERTIFICATE_REVOKED
+  LETTER_ISSUED
+  LETTER_REVOKED
+  SUPERVISION_ASSIGNED
+  RESULTS_PUBLISHED
+  RESULTS_UNPUBLISHED
+  ANNOUNCEMENT
+  TASK_ASSIGNED
+  TASK_STATUS_CHANGED
+  TASK_COMMENTED
+  TASK_DUE_SOON
+  SYSTEM
+}
+
+/// Per-user notification inbox. Every important domain event writes one row here
+/// (then the NotificationService dispatches over Socket.IO + email if subscribed).
+model Notification {
+  id          String           @id @default(uuid())
+  userId      String
+  user        User             @relation("UserNotifications", fields: [userId], references: [id], onDelete: Cascade)
+  kind        NotificationKind
+  title       String
+  body        String
+  /// Optional deep link the UI can navigate to (e.g. /intern/assignments/<id>).
+  href        String?
+  /// Free-form structured payload for the UI to render rich content.
+  data        Json?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+/// Per-user channel + kind preferences. Missing row => defaults to "in-app on, email on".
+model NotificationPreference {
+  id            String           @id @default(uuid())
+  userId        String           @unique
+  user          User             @relation("UserNotifPrefs", fields: [userId], references: [id], onDelete: Cascade)
+  inAppEnabled  Boolean          @default(true)
+  emailEnabled  Boolean          @default(true)
+  /// Optional per-kind opt-outs.
+  mutedKinds    NotificationKind[]
+  updatedAt     DateTime         @updatedAt
+}
+
+/// Durable outbox for email delivery — workers (or a cron) pick up PENDING rows,
+/// attempt SMTP delivery, and either mark SENT or bump attempts / set FAILED.
+model EmailOutbox {
+  id          String   @id @default(uuid())
+  toEmail     String
+  subject     String
+  bodyText    String
+  bodyHtml    String?
+  status      String   @default("PENDING") // PENDING | SENT | FAILED
+  attempts    Int      @default(0)
+  lastError   String?
+  scheduledAt DateTime @default(now())
+  sentAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([status, scheduledAt])
+}
+
+// ====================== Audit ======================
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  at           DateTime @default(now())
+  actorUserId  String?
+  actorRole    Role?
+  ip           String?
+  userAgent    String?
+  action       String
+  entity       String
+  entityId     String
+  before       Json?
+  after        Json?
+  meta         Json?
+
+  @@index([entity, entityId])
+  @@index([actorUserId, at])
+  @@index([action, at])
+}

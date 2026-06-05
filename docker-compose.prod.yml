@@ -1,0 +1,123 @@
+# ---------------------------------------------------------------------------
+# Production-shaped local stack. NOT for actual production deploy (which would
+# use a managed Postgres + Redis + reverse proxy + secrets manager). This file
+# exists so the team can validate the prod build locally end-to-end:
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up --build
+#
+# Required env (in .env.prod):
+#   POSTGRES_PASSWORD           strong password for the bundled DB
+#   JWT_ACCESS_SECRET           32+ char secret
+#   JWT_REFRESH_SECRET          32+ char secret
+#   PUBLIC_WEB_URL              external origin of the web app
+#   CORS_ORIGINS                comma-separated allowlist
+#   NEXT_PUBLIC_API_URL         external URL the browser uses to reach the API
+#                               (must include the /api/v1 path)
+# Optional:
+#   SENTRY_DSN, SMTP_*, METRICS_AUTH_TOKEN
+# ---------------------------------------------------------------------------
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: portals
+      POSTGRES_USER: portals
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portals -d portals"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "60", "1", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      API_PORT: 4000
+      DATABASE_URL: postgresql://portals:${POSTGRES_PASSWORD}@db:5432/portals?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET is required}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET is required}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
+      REFRESH_TOKEN_TTL: ${REFRESH_TOKEN_TTL:-7d}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CORS_ORIGINS: ${CORS_ORIGINS}
+      PUBLIC_WEB_URL: ${PUBLIC_WEB_URL}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.05}
+      METRICS_ENABLED: "true"
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SEED_CEO_EMAIL: ${SEED_CEO_EMAIL:-ceo@allied.example}
+      SEED_CEO_PASSWORD: ${SEED_CEO_PASSWORD:-ChangeMe!Now123}
+    ports:
+      - "4000:4000"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/v1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  # One-shot: applies pending migrations on boot.
+  migrator:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://portals:${POSTGRES_PASSWORD}@db:5432/portals?schema=public
+    entrypoint: ["/sbin/tini", "--"]
+    command: ["sh", "-c", "cd apps/api && npx prisma migrate deploy"]
+    restart: "no"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL}
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "3000:3000"
+
+volumes:
+  db-data:
+  redis-data:
