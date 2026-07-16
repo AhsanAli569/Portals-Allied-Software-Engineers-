@@ -37,7 +37,10 @@ export default function PresentationsPage() {
       .then((list) => setInterns(list.map((i) => ({
         id: i.id, rollNumber: i.rollNumber, firstName: i.firstName, lastName: i.lastName,
       }))))
-      .catch((e) => { if (e instanceof ApiError && e.status === 401) router.replace("/login"); });
+      .catch((e) => {
+        if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setError(e instanceof Error ? e.message : "Failed to load interns");
+      });
   }, [router]);
 
   useEffect(() => {
@@ -53,8 +56,11 @@ export default function PresentationsPage() {
       } else {
         setScore(""); setContent(""); setDelivery(""); setQa(""); setNotes("");
       }
-    }).catch(() => {});
-  }, [internId]);
+    }).catch((e) => {
+      if (e instanceof ApiError && e.status === 401) router.replace("/login");
+      else setError(e instanceof Error ? e.message : "Failed to load presentation");
+    });
+  }, [internId, router]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

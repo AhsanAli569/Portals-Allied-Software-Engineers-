@@ -45,7 +45,9 @@ export function PinnedBanner() {
     try {
       await api(`/announcements/${id}/dismiss`, { method: "POST" });
       setItems((prev) => prev.filter((p) => p.id !== id));
-    } catch {}
+    } catch (err) {
+      console.error("announcement_dismiss_failed", err);
+    }
   };
 
   if (items.length === 0) return null;

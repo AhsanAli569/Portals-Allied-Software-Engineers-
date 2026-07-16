@@ -61,7 +61,8 @@ export async function attachRealtime(server: HttpServer): Promise<IOServer> {
       const payload = verifyAccessToken(token);
       (socket.data as any).user = payload;
       next();
-    } catch {
+    } catch (err) {
+      logger.debug({ err, sid: socket.id }, "ws_auth_rejected");
       next(new Error("unauthorized"));
     }
   });

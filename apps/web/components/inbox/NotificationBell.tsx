@@ -75,7 +75,9 @@ export function NotificationBell() {
         ]);
       } else {
         // Background fetch on next tick.
-        api<InboxItem[]>("/notifications?take=15").then(setItems).catch(() => {});
+        api<InboxItem[]>("/notifications?take=15")
+          .then(setItems)
+          .catch((err) => console.error("notification_refetch_failed", err));
       }
     };
     s.on("notification:new", onNew);
@@ -99,7 +101,9 @@ export function NotificationBell() {
       await api(`/notifications/${id}/read`, { method: "POST" });
       setItems((prev) => prev.map((n) => (n.id === id ? { ...n, readAt: new Date().toISOString() } : n)));
       setUnread((u) => Math.max(0, u - 1));
-    } catch {}
+    } catch (err) {
+      console.error("notification_mark_read_failed", err);
+    }
   };
 
   const markAll = async () => {
@@ -107,7 +111,9 @@ export function NotificationBell() {
       await api("/notifications/read-all", { method: "POST" });
       setItems((prev) => prev.map((n) => ({ ...n, readAt: n.readAt ?? new Date().toISOString() })));
       setUnread(0);
-    } catch {}
+    } catch (err) {
+      console.error("notification_mark_all_read_failed", err);
+    }
   };
 
   return (
