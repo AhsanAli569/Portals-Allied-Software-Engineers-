@@ -33,7 +33,9 @@ export default function AnnouncementDetailPage() {
         setMe(u);
         setA(ann);
         // Mark read on view
-        void api(`/announcements/${id}/read`, { method: "POST" }).catch(() => {});
+        void api(`/announcements/${id}/read`, { method: "POST" }).catch((err) =>
+          console.error("announcement_mark_read_failed", err),
+        );
       })
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) router.replace("/login");

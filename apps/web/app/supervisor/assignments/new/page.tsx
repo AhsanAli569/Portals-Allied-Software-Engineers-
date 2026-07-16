@@ -33,6 +33,7 @@ export default function NewAssignmentPage() {
       .then((rows) => setInterns(rows.map((r: any) => r.intern)))
       .catch((e) => {
         if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setError(e instanceof Error ? e.message : "Failed to load interns");
       });
   }, [router]);
 

@@ -11,10 +11,12 @@ export const setAccessToken = (t: string | null) => {
   // disconnect; on token rotation we re-handshake with the new token.
   if (typeof window !== "undefined") {
     // Dynamic import keeps SSR-safe & avoids a circular dep with lib/socket.
-    void import("./socket").then((m) => {
-      if (t === null) m.disconnectSocket();
-      else m.refreshSocketAuth();
-    }).catch(() => {});
+    void import("./socket")
+      .then((m) => {
+        if (t === null) m.disconnectSocket();
+        else m.refreshSocketAuth();
+      })
+      .catch((err) => console.error("socket_auth_sync_failed", err));
   }
 };
 export const getAccessToken = () => {
@@ -56,9 +58,10 @@ export async function api<T = unknown>(
   if (res.status === 204) return undefined as T;
 
   const text = await res.text();
-  const json = text ? safeParse(text) : null;
+  const parsed = text ? safeParse(text) : { ok: true, value: null };
 
   if (!res.ok) {
+    const json = parsed.ok ? parsed.value : null;
     throw new ApiError(
       res.status,
       (json && (json.detail || json.title)) || res.statusText,
@@ -66,13 +69,22 @@ export async function api<T = unknown>(
       json?.details,
     );
   }
-  return json as T;
+  // A successful response with a non-empty body that we could not parse is a
+  // real problem (e.g. an HTML error page from a proxy) — surface it rather
+  // than silently handing the caller `null`. Note: a body of literal `null`
+  // parses successfully and is a valid value (e.g. "no record" endpoints).
+  if (!parsed.ok) {
+    throw new ApiError(res.status, "Malformed response from server", "INVALID_JSON");
+  }
+  return parsed.value as T;
 }
 
-function safeParse(s: string): any {
+type ParseResult = { ok: true; value: any } | { ok: false };
+
+function safeParse(s: string): ParseResult {
   try {
-    return JSON.parse(s);
+    return { ok: true, value: JSON.parse(s) };
   } catch {
-    return null;
+    return { ok: false };
   }
 }

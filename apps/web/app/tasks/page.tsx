@@ -71,7 +71,12 @@ export default function TasksPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (me) void load();
+    if (me) {
+      load().catch((e) => {
+        if (e instanceof ApiError && e.status === 401) router.replace("/login");
+        else setError(e instanceof Error ? e.message : "Failed");
+      });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, me]);
 
