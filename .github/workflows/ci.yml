@@ -21,13 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with:
-          version: ${{ env.PNPM_VERSION }}
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Prisma generate
+        working-directory: apps/api
+        run: pnpm prisma generate
       - run: pnpm -r lint
       - run: pnpm -r typecheck
 
@@ -64,7 +65,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with: { version: "${{ env.PNPM_VERSION }}" }
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -85,7 +85,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with: { version: "${{ env.PNPM_VERSION }}" }
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -122,22 +121,26 @@ jobs:
       PUBLIC_WEB_URL: http://localhost:3000
       CORS_ORIGINS: http://localhost:3000
       NEXT_PUBLIC_API_URL: http://localhost:4000/api/v1
-      SEED_CEO_EMAIL: ceo@allied.example
-      SEED_CEO_PASSWORD: ChangeMe!Now123
+      # Must match a real account created by prisma/seed.ts (the login smoke
+      # test signs in as this CEO). SEED_TEMP_PASSWORD is the seed's default.
+      SEED_CEO_EMAIL: ahsanalialliedsoftwareengineers01@gmail.com
+      SEED_CEO_PASSWORD: Allied@2026
+      SEED_TEMP_PASSWORD: Allied@2026
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
-        with: { version: "${{ env.PNPM_VERSION }}" }
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Prisma migrate + seed
+      - name: Prisma push schema + seed
         working-directory: apps/api
+        # No migration files are committed yet, so push the schema directly
+        # into the throwaway test database instead of `migrate deploy`.
         run: |
           pnpm prisma generate
-          pnpm prisma migrate deploy
+          pnpm prisma db push --skip-generate
           pnpm tsx prisma/seed.ts
       - name: Build apps
         run: |
