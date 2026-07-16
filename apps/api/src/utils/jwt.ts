@@ -15,7 +15,15 @@ export function signAccessToken(payload: AccessTokenPayload): string {
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
-  return jwt.verify(token, env.JWT_ACCESS_SECRET) as AccessTokenPayload;
+  const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as AccessTokenPayload & {
+    aud?: string;
+  };
+  // Applicant tokens are signed with the same secret but carry aud:"applicant".
+  // Reject them here so a career-portal token can never satisfy staff auth.
+  if ((decoded as { aud?: string }).aud === "applicant") {
+    throw new Error("wrong_audience");
+  }
+  return decoded;
 }
 
 export function generateRefreshToken(): { token: string; hash: string } {

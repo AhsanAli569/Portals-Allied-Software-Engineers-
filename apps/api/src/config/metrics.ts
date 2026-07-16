@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
+import { timingSafeEqual } from "node:crypto";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
@@ -72,6 +73,14 @@ export function metricsMiddleware(req: Request, res: Response, next: NextFunctio
   next();
 }
 
+/** Constant-time string comparison to avoid leaking the token via timing. */
+function timingSafeStrEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
 /** GET /metrics — Bearer-token gated if `METRICS_AUTH_TOKEN` is set. */
 export async function metricsHandler(req: Request, res: Response) {
   if (!prom) {
@@ -81,7 +90,7 @@ export async function metricsHandler(req: Request, res: Response) {
   if (env.METRICS_AUTH_TOKEN) {
     const header = req.headers.authorization ?? "";
     const token = header.startsWith("Bearer ") ? header.slice(7) : "";
-    if (token !== env.METRICS_AUTH_TOKEN) {
+    if (!timingSafeStrEqual(token, env.METRICS_AUTH_TOKEN)) {
       res.status(401).type("text/plain").send("unauthorized");
       return;
     }

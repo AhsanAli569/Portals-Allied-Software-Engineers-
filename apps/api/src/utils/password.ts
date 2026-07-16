@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { randomInt } from "node:crypto";
 
 const ROUNDS = 12;
 
@@ -11,8 +12,16 @@ export function generateTempPassword(length = 14): string {
   const digits = "23456789";
   const symbols = "!@#$%^&*";
   const all = upper + lower + digits + symbols;
-  const pick = (s: string) => s[Math.floor(Math.random() * s.length)]!;
-  const required = [pick(upper), pick(lower), pick(digits), pick(symbols)];
-  const rest = Array.from({ length: length - required.length }, () => pick(all));
-  return [...required, ...rest].sort(() => Math.random() - 0.5).join("");
+  // Use a CSPRNG (crypto.randomInt) for every choice — temporary passwords
+  // are security-sensitive and must not be predictable.
+  const pick = (s: string) => s[randomInt(s.length)]!;
+  const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
+  while (chars.length < length) chars.push(pick(all));
+  // Cryptographically-secure Fisher–Yates shuffle so the guaranteed
+  // upper/lower/digit/symbol characters aren't always in the first positions.
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomInt(i + 1);
+    [chars[i], chars[j]] = [chars[j]!, chars[i]!];
+  }
+  return chars.join("");
 }
